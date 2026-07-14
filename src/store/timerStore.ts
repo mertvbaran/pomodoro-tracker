@@ -26,6 +26,9 @@ type TimerState = {
   currentSessionId: string | null
   currentTaskId: string | null
   completedPomodoros: number
+  timerKey: number
+  startedAt: number | null
+  secondsAtStart: number
   setProfile: (name: string) => void
   setCustomProfile: (p: Profile) => void
   setMode: (mode: TimerMode) => void
@@ -46,6 +49,9 @@ export const useTimerStore = create<TimerState>((set, get) => ({
   currentSessionId: null,
   currentTaskId: null,
   completedPomodoros: 0,
+  timerKey: 0,
+  startedAt: null,
+  secondsAtStart: PROFILES.classic.focus,
 
   setProfile: (name) => {
     const { currentSessionId } = get()
@@ -54,13 +60,13 @@ export const useTimerStore = create<TimerState>((set, get) => ({
       set({ currentSessionId: null })
     }
     const profile = name === 'custom' ? get().customProfile : PROFILES[name]
-    set({ profileName: name, mode: 'focus', secondsLeft: profile.focus, isRunning: false })
+    set({ profileName: name, mode: 'focus', secondsLeft: profile.focus, isRunning: false, startedAt: null })
   },
 
   setCustomProfile: (p) => {
     set({ customProfile: p })
     if (get().profileName === 'custom') {
-      set({ secondsLeft: p.focus, mode: 'focus', isRunning: false })
+      set({ secondsLeft: p.focus, mode: 'focus', isRunning: false, startedAt: null })
     }
   },
 
@@ -73,15 +79,23 @@ export const useTimerStore = create<TimerState>((set, get) => ({
     const profile = get().profileName === 'custom'
       ? get().customProfile
       : PROFILES[get().profileName]
-    set({ mode, secondsLeft: profile[mode], isRunning: false })
+    set({ mode, secondsLeft: profile[mode], isRunning: false, startedAt: null })
   },
 
   setTaskId: (id) => set({ currentTaskId: id }),
 
-  tick: () => set((s) => ({ secondsLeft: s.secondsLeft - 1 })),
+  // Calculates actual elapsed time from wall-clock timestamp instead of counting ticks,
+  // so background tab throttling doesn't cause drift.
+  tick: () => {
+    const { startedAt, secondsAtStart, secondsLeft } = get()
+    if (!startedAt) return
+    const elapsed = Math.floor((Date.now() - startedAt) / 1000)
+    const next = Math.max(0, secondsAtStart - elapsed)
+    if (next !== secondsLeft) set({ secondsLeft: next })
+  },
 
   start: () => {
-    const { currentSessionId, mode, currentTaskId } = get()
+    const { currentSessionId, mode, currentTaskId, secondsLeft } = get()
     if (!currentSessionId) {
       const session: Session = {
         id: crypto.randomUUID(),
@@ -94,7 +108,7 @@ export const useTimerStore = create<TimerState>((set, get) => ({
       saveSession(session)
       set({ currentSessionId: session.id })
     }
-    set({ isRunning: true })
+    set({ isRunning: true, startedAt: Date.now(), secondsAtStart: secondsLeft })
   },
 
   pause: () => {
@@ -104,7 +118,7 @@ export const useTimerStore = create<TimerState>((set, get) => ({
       const elapsed = profile[mode] - secondsLeft
       updateSession(currentSessionId, { duration: elapsed })
     }
-    set({ isRunning: false })
+    set({ isRunning: false, startedAt: null })
   },
 
   reset: () => {
@@ -114,13 +128,12 @@ export const useTimerStore = create<TimerState>((set, get) => ({
       set({ currentSessionId: null })
     }
     const profile = profileName === 'custom' ? customProfile : PROFILES[profileName]
-    set({ secondsLeft: profile[mode], isRunning: false })
+    set({ secondsLeft: profile[mode], isRunning: false, startedAt: null })
   },
 
   complete: () => {
     const { currentSessionId, mode, profileName, customProfile, completedPomodoros, currentTaskId } = get()
     const profile = profileName === 'custom' ? customProfile : PROFILES[profileName]
-
     if (currentSessionId) {
       updateSession(currentSessionId, { duration: profile[mode], completed: true })
       set({ currentSessionId: null })
@@ -140,9 +153,32 @@ export const useTimerStore = create<TimerState>((set, get) => ({
         taskId: currentTaskId ?? undefined,
       }
       saveSession(breakSession)
-      set({ currentSessionId: breakSession.id, isRunning: true })
+      set({
+        currentSessionId: breakSession.id,
+        isRunning: true,
+        timerKey: get().timerKey + 1,
+        startedAt: Date.now(),
+        secondsAtStart: profile[nextMode],
+      })
     } else {
-      set({ mode: 'focus', secondsLeft: profile.focus, isRunning: false })
+      const focusSession: Session = {
+        id: crypto.randomUUID(),
+        startedAt: new Date().toISOString(),
+        duration: 0,
+        mode: 'focus',
+        completed: false,
+        taskId: currentTaskId ?? undefined,
+      }
+      saveSession(focusSession)
+      set({
+        mode: 'focus',
+        secondsLeft: profile.focus,
+        currentSessionId: focusSession.id,
+        isRunning: true,
+        timerKey: get().timerKey + 1,
+        startedAt: Date.now(),
+        secondsAtStart: profile.focus,
+      })
     }
   },
 }))

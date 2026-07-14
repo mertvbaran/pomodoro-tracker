@@ -25,7 +25,7 @@ export default function SessionEstimator() {
     setTaskLabel(task.title)
     setPlannedPomodoros(task.plannedPomodoros)
     setCompletedForTask(getCompletedPomodorosForTask(currentTaskId))
-  }, [currentTaskId])
+  }, [currentTaskId, completedPomodoros])
 
   const profile = profileName === 'custom' ? customProfile : PROFILES[profileName]
   const interval = profile.longBreakInterval

@@ -27,8 +27,8 @@ function formatTime(seconds: number) {
 
 export default function PomodoroTimer() {
   const {
-    secondsLeft, isRunning, mode, profileName, completedPomodoros,
-    setMode, setProfile, start, pause, reset, tick,
+    secondsLeft, isRunning, mode, profileName, completedPomodoros, timerKey,
+    setMode, setProfile, start, pause, reset,
   } = useTimerStore()
 
   const dk = isRunning
@@ -48,17 +48,58 @@ export default function PomodoroTimer() {
   }, [isRunning])
 
   useEffect(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 32
+    canvas.height = 32
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+
+    let link = document.querySelector("link[rel~='icon']") as HTMLLinkElement
+    if (!link) {
+      link = document.createElement('link')
+      link.rel = 'icon'
+      document.head.appendChild(link)
+    }
+
+    if (!isRunning) {
+      link.href = '/favicon.ico'
+      return
+    }
+
+    ctx.clearRect(0, 0, 32, 32)
+    ctx.beginPath()
+    ctx.arc(16, 16, 13, 0, 2 * Math.PI)
+    ctx.fillStyle = mode === 'focus' ? '#22c55e' : '#ef4444'
+    ctx.fill()
+    link.href = canvas.toDataURL()
+  }, [isRunning, mode])
+
+  useEffect(() => {
     if (!isRunning) return
-    const interval = setInterval(() => {
+
+    function checkAndTick() {
+      const state = useTimerStore.getState()
+      state.tick()
       if (useTimerStore.getState().secondsLeft <= 0) {
-        clearInterval(interval)
         useTimerStore.getState().complete()
-        return
       }
-      tick()
-    }, 1000)
-    return () => clearInterval(interval)
-  }, [isRunning])
+    }
+
+    const worker = new Worker('/timerWorker.js')
+    worker.onmessage = checkAndTick
+    worker.postMessage('start')
+
+    function onVisible() {
+      if (!document.hidden) checkAndTick()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+
+    return () => {
+      worker.postMessage('stop')
+      worker.terminate()
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [isRunning, timerKey])
 
   const interval = PROFILES[profileName]?.longBreakInterval ?? 4
 
@@ -104,12 +145,6 @@ export default function PomodoroTimer() {
       </div>
 
       <ProgressBar />
-
-      <div className={`text-8xl font-bold tabular-nums transition-colors duration-400 ${
-        dk ? 'text-slate-100' : 'text-slate-800'
-      }`}>
-        {formatTime(secondsLeft)}
-      </div>
 
       <div className="flex gap-1">
         {Array.from({ length: interval }).map((_, i) => (
